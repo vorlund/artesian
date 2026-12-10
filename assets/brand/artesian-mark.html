@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Artesian mark</title>
+<style>html,body{margin:0;height:100%;background:#0d1117;overflow:hidden}canvas{display:block;width:100vw;height:100vh;cursor:ew-resize;touch-action:none}</style>
+<canvas id="c"></canvas>
+<script id="frag" type="x-shader/x-fragment">#version 300 es
+// The Artesian mark: a path-traced impossible triangle.
+//
+// Three equal beams climb +x, +y, +z. Seen orthographically along (1,1,1), one lap of that
+// endless staircase lands exactly on top of itself, so it looks closed. The screen is cut into
+// three 120-degree sectors; camera rays in each one see only its own, perfectly possible, corner.
+// Bounced light travels through the real staircase, which is identical for every sector.
+precision highp float;
+precision highp int;
+uniform vec2  uRes;    // target size in pixels
+uniform float uT;      // loop phase, 0..1
+uniform float uZoom;   // world units from centre to top edge
+uniform int   uSeed;   // sample index
+out vec4 o;
+
+const float PI = 3.14159265, TAU = 6.2831853;
+const float A = 3.5;                     // corner-to-corner beam length; the beam section is 1
+const float R = 0.05;                    // outer bevel
+const float B = 0.085, DEP = 0.045;       // metal trim width, panel recess
+const vec3 EYE = vec3(0.57735027);
+const vec3 RT = vec3(-1,-1,2)/2.4494897, UP = vec3(1,-1,0)/1.4142136;
+
+float sat(float x){ return clamp(x,0.,1.); }
+
+uint rs;
+float rnd(){ rs=rs*747796405u+2891336453u; uint w=((rs>>((rs>>28u)+4u))^rs)*277803737u; return float((w>>22u)^w)/4294967296.; }
+
+// ---------- geometry ----------
+vec3 toLocal(vec3 v,int k){ return k==0 ? v : k==1 ? v.yzx : v.zxy; }
+vec3 toWorld(vec3 v,int k){ return k==0 ? v : k==1 ? v.zxy : v.yzx; }
+vec3 corner(int k){ return k==0 ? vec3(A,0,0) : k==1 ? vec3(A,A,0) : vec3(A,A,A); }
+
+float box(vec2 p,vec2 a,vec2 b){ vec2 d=abs(p-.5*(a+b))-.5*(b-a); return length(max(d,0.))+min(max(d.x,d.y),0.); }
+float ell(vec2 p,float h,float e){ return min(box(p,vec2(-e,-h),vec2(h,h)),box(p,vec2(-h,-h),vec2(h,e))); }
+float smax(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return max(a,b)+h*h*k*.25; }
+
+// signed distances of the three visible panels: x = outline, y = height above the domed floor
+vec2 panel(vec3 q,int i){
+  const float h=.5-B;
+  float c = i==0 ? ell(q.xy,h,9.)
+          : i==1 ? box(q.yz,vec2(-h,-h),vec2(9.,h))          // side of the departing beam
+                 : box(q.xz,vec2(-9.,-h),vec2(-.5-B,h));     // side of the arriving beam
+  float z = i==0 ? q.z : i==1 ? q.x : q.y;
+  float dome=.034*smoothstep(0.,.20,-c);
+  return vec2(c,z-(.5-DEP+dome));
+}
+float arm(vec3 q){                       // one corner with half of each beam
+  float h=.5-R;
+  vec2 w=vec2(ell(q.xy,h,2.55),abs(q.z)-h);
+  float d=min(max(w.x,w.y),0.)+length(max(w,0.))-R;
+  if(d>.15) return d;
+  for(int i=0;i<3;i++){ vec2 p=panel(q,i); d=smax(d,-max(p.x,-p.y),.018); }
+  return d;
+}
+float scene(vec3 q){                     // five consecutive corners of the staircase
+  float d=arm(q);
+  d=min(d,arm((q-vec3(0,A,0)).yzx));
+  d=min(d,arm((q-vec3(-A,0,0)).zxy));
+  d=min(d,arm((q-vec3(0,A,A)).zxy));
+  return min(d,arm((q-vec3(-A,0,-A)).yzx));
+}
+vec3 nrm(vec3 q){
+  vec2 e=vec2(.0011,-.0011);
+  return normalize(e.xyy*scene(q+e.xyy)+e.yyx*scene(q+e.yyx)+e.yxy*scene(q+e.yxy)+e.xxx*scene(q+e.xxx));
+}
+bool isPanel(vec3 q){
+  for(int j=0;j<5;j++){
+    vec3 l = j==0 ? q : j==1 ? (q-vec3(0,A,0)).yzx : j==2 ? (q-vec3(-A,0,0)).zxy : j==3 ? (q-vec3(0,A,A)).zxy : (q-vec3(-A,0,-A)).yzx;
+    if(abs(arm(l))>.004) continue;
+    for(int i=0;i<3;i++){ vec2 p=panel(l,i); if(abs(p.y)<.006&&p.x<-.010) return true; }
+  }
+  return false;
+}
+
+// ---------- colour and flow ----------
+vec3 ramp(vec3 n,float x){               // deep water -> neighbour bleed -> brand tone -> crest
+  vec3 w=pow(abs(n),vec3(6.)); w/=w.x+w.y+w.z;
+  mat3 deep=mat3(.003,.026,.210,  .022,.005,.190,  .003,.095,.170);
+  mat3 next=mat3(.012,.080,.700,  .100,.012,.540,  .006,.300,.540);
+  mat3 tone=mat3(.018,.330,.940,  .085,.040,1.00,  .050,.860,.640);
+  mat3 top =mat3(.130,.640,1.15,  .260,.220,1.25,  .200,1.12,.900);
+  vec3 c=mix(deep*w,next*w,smoothstep(.05,.30,x));
+  c=mix(c,tone*w,smoothstep(.24,.50,x));
+  return mix(c,top*w,smoothstep(.70,.97,x));
+}
+// x+y+z grows steadily along the staircase and one lap adds exactly A to each axis, so
+// anything built from these phases flows round the loop without a break.
+float phase(vec3 w){
+  vec3 f=w*TAU/A; float T=uT*TAU;
+  return f.x+f.y+f.z-T+.34*(sin(f.x-f.y-T)+sin(f.y-f.z-T)+sin(f.z-f.x-T))+.16*sin(f.x+f.y+f.z+T);
+}
+// ---------- studio ----------
+float lamp(vec3 v,vec3 d,vec3 u,vec2 h,float f){
+  float t=dot(v,d); if(t<=0.) return 0.;
+  vec3 x=v/t-d; vec2 a=abs(vec2(dot(x,u),dot(x,cross(d,u))))-h;
+  return smoothstep(f,-f,a.x)*smoothstep(f,-f,a.y);
+}
+vec3 cam(float x,float y,float z){ return normalize(RT*x+UP*y+EYE*z); }
+vec3 studio(vec3 d,vec3 w){              // w only matters through its on-screen position
+  vec3 ctr=(corner(0)+corner(1)+corner(2))/3., c=w-ctr; c-=EYE*dot(c,EYE);
+  vec3 v=normalize(d*4.2+c);
+  float y=dot(v,UP), x=dot(v,RT);
+  vec3 L=mix(vec3(.006,.008,.016),vec3(.05,.065,.11),smoothstep(-.9,1.,y+.35*x));
+  // three strips, one for each face direction, each laid across both beams that show that face
+  vec3 k1=cam(-.471,.816,-.333), k2=cam(.943,0.,-.333), k3=cam(-.471,-.816,-.333);
+  L+=lamp(v,normalize(k1+RT*.02-UP*.02),normalize(RT*-.5+UP*.866),vec2(1.2,.050),.014)*vec3(2.5,3.3,4.6);
+  L+=lamp(v,normalize(k2+UP*.13),EYE,vec2(1.2,.050),.014)*vec3(1.7,3.2,3.8);
+  L+=lamp(v,normalize(k3+RT*.10),normalize(RT*.5+UP*.866),vec2(1.2,.046),.014)*vec3(2.3,2.3,5.0);
+  // broad dim fills give the metal its gradients
+  L+=lamp(v,cam(-.2,.95,-.1),RT,vec2(.9,.5),.5)*vec3(.26,.29,.36);
+  L+=lamp(v,cam(.95,-.3,.0),UP,vec2(.6,.4),.4)*vec3(.18,.30,.42);
+  // thin tubes in front of the mark, seen only by the bevels
+  L+=lamp(v,cam(-.25,.70,.75),RT,vec2(.65,.05),.04)*vec3(15.,14.4,13.6);
+  L+=lamp(v,cam(.80,-.15,.60),UP,vec2(.45,.04),.04)*vec3(7.,9.5,12.);
+  return L;
+}
+
+// ---------- integrator ----------
+void basis(vec3 n,out vec3 t,out vec3 b){ t=normalize(abs(n.z)<.9?cross(n,vec3(0,0,1)):cross(n,vec3(1,0,0))); b=cross(n,t); }
+vec3 ggx(vec3 n,float a){
+  float u=rnd(),v=rnd()*TAU,c=sqrt((1.-u)/(1.+(a*a-1.)*u)),s=sqrt(max(0.,1.-c*c));
+  vec3 t,b; basis(n,t,b); return normalize(t*cos(v)*s+b*sin(v)*s+n*c);
+}
+float fres(float c){ return pow(1.-sat(c),5.); }
+
+void main(){
+  ivec2 px=ivec2(gl_FragCoord.xy);
+  rs=uint(px.x)*1973u+uint(px.y)*9277u*7u+uint(uSeed)*26699u+1u; rnd(); rnd();
+  vec2 jit=vec2(rnd()+rnd(),rnd()+rnd())-1.;                         // tent filter, 2 px wide
+  vec2 uv=(gl_FragCoord.xy+jit-.5*uRes)/(.5*uRes.y)*uZoom;
+  float a0=uv.y, a1=dot(uv,vec2(-.8660254,-.5)), a2=dot(uv,vec2(.8660254,-.5));
+  int k = a0>a1&&a0>a2 ? 0 : a1>a2 ? 1 : 2;
+
+  vec3 ro=(corner(0)+corner(1)+corner(2))/3.+RT*uv.x+UP*uv.y;
+  ro=toLocal(ro-corner(k),k)+EYE*9.;
+  vec3 rd=-EYE, thr=vec3(1), L=vec3(0);
+
+  for(int b=0;b<5;b++){
+    float t=b==0?5.:0.; bool hit=false;
+    for(int i=0;i<150;i++){
+      float d=b==0?arm(ro+rd*t):scene(ro+rd*t);
+      if(d<.0005){ hit=true; break; } t+=d; if(t>18.) break;
+    }
+    if(!hit){
+      if(b==0){ o=vec4(0); return; }
+      L+=thr*studio(toWorld(rd,k),corner(k)+toWorld(ro,k)); break;
+    }
+    vec3 p=ro+rd*t, n=nrm(p); if(dot(n,rd)>0.) n=normalize(n-rd*dot(n,rd)*1.01);
+    vec3 wn=toWorld(n,k), w=corner(k)+toWorld(p,k);
+    if(isPanel(p)){
+      float F=.045+.955*fres(-dot(n,rd));
+      float q=b==0?.5:F;                                             // split evenly on first sight: less noise
+      if(rnd()<q){ thr*=F/q; rd=reflect(rd,ggx(n,.0012)); }          // polished glass surface
+      else {
+        thr*=(1.-F)/(1.-q);
+        vec3 rf=refract(toWorld(rd,k),wn,1./1.5), wb=w+rf*.16;       // look down through the glass
+        float a=phase(wb)+2.2+dot(wn,vec3(.7,1.4,0.)), x=.5+.5*cos(a);
+        vec3 c=ramp(wn,x);
+        // a slim bright seam of light riding ahead of the crest, and a finer one behind it
+        float seam=pow(sat(.5+.5*cos(a+.55)),70.)+.35*pow(sat(.5+.5*cos(a-.75)),120.);
+        L+=thr*(c*(.17+.50*x)+seam*mix(c,vec3(.75,.95,1.),.45)*.75);
+        vec3 e=vec3(.02,0,0); float p0=phase(wb);
+        vec3 gr=vec3(phase(wb+e.xyy)-p0,phase(wb+e.yxy)-p0,phase(wb+e.yyx)-p0)/.02; gr-=wn*dot(gr,wn);
+        vec3 m=toLocal(normalize(wn+gr*.10*sin(a)),k);
+        rd=reflect(rd,ggx(m,.075)); if(dot(rd,n)<=0.) break;
+        thr*=c*.62;
+      }
+    } else {
+      vec3 f0=vec3(.42,.435,.47);                                     // satin titanium trim
+      vec3 h=ggx(n,.030); float c=-dot(rd,h); rd=reflect(rd,h); if(dot(rd,n)<=0.) break;
+      thr*=f0+(1.-f0)*fres(c);
+    }
+    ro=p+n*.002;
+    if(b>1){ float q=max(thr.x,max(thr.y,thr.z)); if(rnd()>q) break; thr/=q; }
+  }
+  o=vec4(min(L,vec3(24.)),1);
+}
+</script>
+<script>
+// Live view: the picture sharpens as light samples accumulate. Drag sideways to move through the loop.
+// The README banner is the same shader at 384 samples per pixel, plus bloom, rendered frame by frame.
+const MAX=1500, c=document.getElementById('c');
+const gl=c.getContext('webgl2',{alpha:false,antialias:false});
+if(!gl||!gl.getExtension('EXT_color_buffer_float')||!gl.getExtension('EXT_float_blend')) document.title='WebGL2 float targets required';
+const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(x));return x};
+const prog=f=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,`#version 300 es
+void main(){gl_Position=vec4(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1,0,1);}`));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);return p};
+const T=prog(document.getElementById('frag').textContent), F=prog(`#version 300 es
+precision highp float;uniform sampler2D s;uniform float n;out vec4 o;
+void main(){ // Stephen Hill's fit of the ACES film curve
+  const mat3 I=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777),O=mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
+  vec4 a=texelFetch(s,ivec2(gl_FragCoord.xy),0)/n;vec3 v=I*(a.rgb/max(a.a,1e-4)*1.2);
+  v=clamp(O*((v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081)),0.,1.);v=pow(v,vec3(1./2.2));
+  v=clamp(mix(vec3(dot(v,vec3(.2126,.7152,.0722))),v,1.16),0.,1.);o=vec4(mix(vec3(.051,.067,.090),v,a.a),1);}`);
+const U=(p,n)=>gl.getUniformLocation(p,n);
+gl.bindVertexArray(gl.createVertexArray());
+let tex,fb=gl.createFramebuffer(),n=0,t=.1,w=0,h=0,per=1;
+addEventListener('pointermove',e=>{if(e.buttons){t=(t+e.movementX/innerWidth+1)%1;n=0;}});
+(function frame(){
+  const d=Math.min(devicePixelRatio,2),W=innerWidth*d|0,H=innerHeight*d|0,t0=performance.now();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  if(W!==w||H!==h){w=c.width=W;h=c.height=H;n=0;gl.deleteTexture(tex);tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,w,h);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);gl.viewport(0,0,w,h);}
+  if(!n){gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);}
+  if(n<MAX){
+    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.useProgram(T);
+    gl.uniform2f(U(T,'uRes'),w,h);gl.uniform1f(U(T,'uT'),t);gl.uniform1f(U(T,'uZoom'),2.95*Math.max(1,h/w));
+    for(let i=0;i<per;i++){gl.uniform1i(U(T,'uSeed'),n++);gl.drawArrays(gl.TRIANGLES,0,3);}
+    gl.disable(gl.BLEND);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(F);gl.uniform1f(U(F,'n'),n);gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</html>

@@ -1,15 +1,11 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/artesian-logo-dark.svg">
-    <img alt="Artesian" src="assets/brand/artesian-logo-light.svg" width="420">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/brand/artesian-hero-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/brand/artesian-hero-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/artesian-hero-dark.webp">
+    <img alt="Artesian" src="assets/brand/artesian-hero-light.webp" width="600">
   </picture>
 </p>
-
-<p align="center">
-  <b>An open-source harness where AI agents build, see and playtest web games, end to end.</b>
-</p>
-
----
 
 An artesian well needs no pump: water rises from a deep source under its own pressure. Artesian gives coding agents that source — a workspace, eyes on the running game, and a loop that keeps going — so finished games rise to the surface on their own.
 
