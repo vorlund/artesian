@@ -5,6 +5,14 @@
   </picture>
 </p>
 
+<h3 align="center">Make dreams playable.</h3>
+
+<p align="center">
+  <img alt="Artesian trailer: gameplay from ORPHEUS, Ember & Anvil, NIGHT TIDE, Siegeworks, Soft Capture and SELENE" src="assets/trailer/artesian-trailer.webp" width="100%">
+</p>
+
+<!-- Full trailer with sound: on github.com, edit this README and drag artesian-trailer-github.mp4 in right here. -->
+
 An artesian well needs no pump: water rises from a deep source under its own pressure. Artesian gives coding agents that source — a workspace, eyes on the running game, and a loop that keeps going — so finished games rise to the surface on their own.
 
 - **Zero-intrusion inspection** — headless WebGL2 and Web Audio capture reads frames, render targets, cameras and stereo audio from the running page without touching game code.
