@@ -23,7 +23,7 @@ An artesian well needs no pump: water rises from a deep source under its own pre
 
 ## Status
 
-The code is being prepared for its first public release. Watch or star the repository to hear when it lands.
+The code is being prepared for its first public release. Both the harness and the model will be open-sourced in upcoming releases — stay tuned. Watch or star the repository to hear when they land.
 
 ## License
 
