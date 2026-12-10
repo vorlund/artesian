@@ -1,7 +1,5 @@
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/brand/artesian-hero-dark.png">
-    <source media="(prefers-reduced-motion: reduce)" srcset="assets/brand/artesian-hero-light.png">
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/artesian-hero-dark.webp">
     <img alt="Artesian" src="assets/brand/artesian-hero-light.webp" width="600">
   </picture>
